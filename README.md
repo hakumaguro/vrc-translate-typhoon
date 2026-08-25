@@ -7,55 +7,59 @@ much more accurate.
 
 ## Quick start
 
-Needs **Rust 1.85+**, **Python 3.12**, a **DeepL** (or Anthropic) API key, and
-VRChat open with **OSC enabled**.
+Needs **Rust 1.85+**, a **DeepL** (or Anthropic) API key, and VRChat open with
+**OSC enabled**. No Python needed — ASR runs in-process.
 
 ```sh
 git clone https://github.com/ph-sophanat/vrc-translate-typhoon
 cd vrc-translate-typhoon
 
-# One-time: create the ASR service venv (downloads the model on first run)
+# One-time: generate the ONNX model files the app reads at runtime. This step
+# needs Python 3.12 (see "Setup notes" below) but the app itself doesn't -
+# once these files exist, Python is never touched again.
 cd service
 py -3.12 -m venv .venv
 .venv\Scripts\pip install --index-url https://download.pytorch.org/whl/cpu torch
 .venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\python.exe export_onnx.py
 cd ..
 
 # Add your key
 copy config.example.toml config.toml
 #   then edit config.toml: set deepl_key  (or anthropic_key + mt_backend = "claude")
 
-# Run — auto-launches the ASR service and opens the status window
+# Run — opens the status window, no separate process to start
 cargo run --release
 ```
 
-Then speak Thai — JA/EN appears in the VRChat chatbox. The offline `nllb`
-backend needs no key. Full details below.
+Then speak Thai — JA/EN appears in the VRChat chatbox. Full details below.
 
 ## Architecture
 
 ```
-cpal mic → resample 16k → Silero VAD ─(utterance WAV, HTTP)→ Typhoon service (Python)
+cpal mic → resample 16k → Silero VAD ─(utterance)→ Typhoon ASR (in-process, ort/ONNX Runtime)
                                                                   │ Thai text
 DeepL TH→JA/EN  ←──────────────────────────────────────────────┘
    └→ VRChat OSC chatbox
 ```
 
-The Rust app has **no whisper-rs** — STT is the local Python service it POSTs to.
+STT runs in-process via the `ort` crate (ONNX Runtime) — no Python, no second
+process, no HTTP hop. (A legacy Python-service build still exists behind the
+`python-asr-fallback` Cargo feature during the migration window; see "Setup
+notes".)
 
 ## Requirements
 
 | | |
 |---|---|
-| **OS** | Windows 10/11. Windows-first (system-tray icon, auto-launch/kill of the Python service); not tested on Linux/macOS. |
+| **OS** | Windows 10/11. Windows-first (system-tray icon); not tested on Linux/macOS. |
 | **VRChat** | Running, with **OSC enabled** (Action Menu → Options → OSC → Enabled). |
-| **Build toolchain** | [Rust](https://rustup.rs) **1.85+** (2024 edition). The crate has **no native deps** (no whisper-rs / LLVM / cmake), so it compiles in seconds. |
-| **ASR service** | **Python 3.12** — NeMo pins numpy 1.26, which has no 3.14 wheel. Deps (`typhoon-asr`) installed from `service/requirements.txt` into `service/.venv`. |
-| **Disk** | **~0.5 GB** for the Typhoon ASR model on first run (plus **~2.4 GB** only if you use the offline `nllb` translation backend). |
-| **RAM** | ~4 GB free for the loaded model. |
-| **GPU** *(optional)* | NVIDIA GPU + CUDA build of torch for lower latency (`--device cuda`). CPU is fine for Typhoon (cold load ~10–20 s). |
-| **Translation key** | A **DeepL** API key (free tier works) for the default backend, **or** an **Anthropic** key for `claude`, **or** no key at all for the offline `nllb` backend. |
-| **Network** | Internet for the model download and for DeepL/Claude calls. The `nllb` backend runs fully offline after its one-time download. |
+| **Build toolchain** | [Rust](https://rustup.rs) **1.85+** (2024 edition). |
+| **ASR model files** | `service/typhoon_export/*.onnx` + `vocab.txt` (~480 MB) - regenerate with `service/export_onnx.py` (one-time, needs Python 3.12 + `service/.venv`; see "Setup notes"). Not needed at runtime once generated. |
+| **RAM** | ~2 GB free for the loaded model. |
+| **GPU** | Not used - the in-process ASR runs on CPU only (already fast enough; see `docs/research/pure-rust-asr-feasibility.md`). |
+| **Translation key** | A **DeepL** API key (free tier works) for the default backend, **or** an **Anthropic** key for `claude`, **or** no key at all for the offline `nllb` backend (being retired - see open issues). |
+| **Network** | Internet for DeepL/Claude calls (and, once, for the model download during `export_onnx.py`). No network needed at runtime beyond translation calls. |
 
 > **No toolchain needed for end users:** `powershell -ExecutionPolicy Bypass -File package.ps1` builds a standalone `dist-bundle/` (Rust app + frozen Python service) that runs with **neither Rust nor Python** installed — just drop in your `config.toml` and run.
 
@@ -68,8 +72,8 @@ cd C:\dev\vrc-translate-typhoon
 cargo run --release
 ```
 
-The app **auto-launches the Python ASR service itself** (and stops it on exit), so
-there's no second terminal. A small status window opens:
+ASR loads in-process — no second process, no terminal to babysit. A small
+status window opens:
 
 - **Health dots** — Mic / STT / DeepL / VRChat.
 - **Input level meter** + a big **Mute** toggle.
@@ -77,12 +81,10 @@ there's no second terminal. A small status window opens:
 - **System-tray icon** — right-click for Show/Hide · Toggle mute · Quit.
   Closing the window (✕) hides it to the tray; use **Quit** to actually exit.
 
-On a cold start the window shows *“loading Typhoon model…”* for ~10-20s (first
-run downloads ~0.5GB), then *“listening — speak Thai.”* If a service is already
-running on port 8765 it's reused instead of starting a second copy.
+On a cold start the window shows *"loading Typhoon model…"* for under a second,
+then *"listening — speak Thai."*
 
-**Headless** (old console-only behavior, no window/tray — you start the service
-yourself): `cargo run --release -- --headless`
+**Headless** (console-only, no window/tray): `cargo run --release -- --headless`
 
 ## Translation backend (DeepL vs Claude)
 
@@ -105,7 +107,16 @@ claude_model  = "claude-haiku-4-5"
 
 ## Setup notes
 
-- The service needs **Python 3.12** (NeMo pins numpy 1.26, which has no 3.14 wheel).
-  Venv lives at `service/.venv`. Recreate with:
-  `py -3.12 -m venv .venv; .venv\Scripts\pip install --index-url https://download.pytorch.org/whl/cpu torch; .venv\Scripts\pip install -r requirements.txt`
-- GPU: pass `--device cuda` to `server.py` once CUDA torch is installed (optional).
+- **Generating the ONNX model files** (`service/typhoon_export/*.onnx` + `vocab.txt`)
+  is the only step that needs Python, and only once. It uses **Python 3.12**
+  (NeMo pins numpy 1.26, which has no 3.14 wheel) in a venv at `service/.venv`:
+  `py -3.12 -m venv .venv; .venv\Scripts\pip install --index-url https://download.pytorch.org/whl/cpu torch; .venv\Scripts\pip install -r requirements.txt; .venv\Scripts\python.exe export_onnx.py`
+  (run from `service/`). Regenerate any time the upstream Typhoon checkpoint updates.
+- **`python-asr-fallback` build**: during the migration to in-process ASR, a
+  legacy build still exists that talks to the old Python HTTP service instead —
+  `cargo run --features python-asr-fallback`. This needs `service/.venv` set up
+  as above (the full NeMo/torch runtime, not just the export script) and
+  `server.py` running (auto-launched by that build). This path is temporary and
+  will be removed once the in-process ASR is validated on real usage.
+- GPU: not used by the default in-process ASR (CPU is already fast enough).
+  The `python-asr-fallback` build still supports `--device cuda` if needed.

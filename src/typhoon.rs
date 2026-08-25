@@ -1,12 +1,9 @@
-// Unused by the default build now that ASR runs in-process (src/asr.rs).
-// Ticket #7 gates this whole module behind a `python-asr-fallback` Cargo
-// feature; until then it's kept as dead code rather than deleted.
-#![allow(dead_code)]
-
 use anyhow::{Context, Result};
 use std::time::Duration;
 
-/// Client for the local Typhoon ASR service (service/server.py).
+/// Client for the local Typhoon ASR service (service/server.py). Only
+/// compiled under the `python-asr-fallback` Cargo feature - the default
+/// build runs ASR in-process (see `src/asr.rs`) and never touches this.
 /// Each VAD-segmented utterance is sent as a 16 kHz mono WAV; the service
 /// returns the Thai transcript. Typhoon is a streaming transducer, so unlike
 /// Whisper it doesn't hallucinate / loop on short clips — no dedup needed.

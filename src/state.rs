@@ -19,7 +19,10 @@ pub enum Health {
 }
 
 /// Live status of the Typhoon Python service, polled by a background monitor and
-/// shown (with Start/Kill controls) in the UI.
+/// shown (with Start/Kill controls) in the UI. Only relevant under the
+/// `python-asr-fallback` Cargo feature - the default build runs ASR
+/// in-process, with no separate service to have a status.
+#[cfg(feature = "python-asr-fallback")]
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum ServerState {
     /// Not yet probed.
@@ -49,6 +52,7 @@ pub struct Snapshot {
     pub tr: Health,
     pub osc: Health,
     /// Live status of the Python ASR service (see the monitor in `service.rs`).
+    #[cfg(feature = "python-asr-fallback")]
     pub server: ServerState,
     pub status: String,
     pub utterances: u32,

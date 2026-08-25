@@ -120,9 +120,6 @@ pub struct ServiceCtl {
 impl ServiceCtl {
     /// Spawn the service once and wrap it in a controller. A spawn failure isn't
     /// fatal — we keep an empty guard so the UI's Start button can retry.
-    /// Unused by the default build (see `inert`, below) until ticket #7 gates
-    /// this behind a `python-asr-fallback` Cargo feature.
-    #[allow(dead_code)]
     pub fn new(device: &str, port: u16) -> Arc<ServiceCtl> {
         let svc = Service::spawn(device, port).unwrap_or_else(|e| {
             eprintln!("[service] spawn failed: {e}");
@@ -130,20 +127,6 @@ impl ServiceCtl {
         });
         Arc::new(ServiceCtl {
             inner: Mutex::new(svc),
-            device: device.to_string(),
-            port,
-            url: format!("http://127.0.0.1:{port}"),
-        })
-    }
-
-    /// Like `new`, but never probes or spawns a process — starts fully inert.
-    /// ASR now runs in-process (see `src/asr.rs`), so the default build has no
-    /// need for this Python service at all; this just keeps the controller
-    /// type (and the UI's manual Start/Kill controls) available without
-    /// auto-launching Python on every run.
-    pub fn inert(device: &str, port: u16) -> Arc<ServiceCtl> {
-        Arc::new(ServiceCtl {
-            inner: Mutex::new(Service::none()),
             device: device.to_string(),
             port,
             url: format!("http://127.0.0.1:{port}"),

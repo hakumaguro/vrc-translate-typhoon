@@ -1,6 +1,7 @@
 // Hide the console window in release builds (GUI app); keep it in debug for logs.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(not(feature = "python-asr-fallback"))]
 mod asr;
 mod audio;
 mod claude;
@@ -8,9 +9,11 @@ mod config;
 mod mt;
 mod nllb;
 mod osc;
+#[cfg(feature = "python-asr-fallback")]
 mod service;
 mod state;
 mod translate;
+#[cfg(feature = "python-asr-fallback")]
 mod typhoon;
 mod ui;
 mod vad;
@@ -32,17 +35,18 @@ fn main() -> Result<()> {
 
     let shared = Arc::new(Shared::new());
 
-    // ASR now runs in-process (src/asr.rs) — no Python service to launch by
-    // default. `inert` keeps the controller (and the UI's manual Start/Kill
-    // controls) available without auto-spawning Python on every run.
-    let port = parse_port(&cfg.typhoon_url);
-    let ctl = service::ServiceCtl::inert("cpu", port);
-
-    // Background poller that publishes live server status into `shared` for the UI.
-    {
+    // Auto-launch the Python Typhoon service. Only in the python-asr-fallback
+    // build - the default build runs ASR in-process (src/asr.rs) and never
+    // needs this. The controller owns the process and lets the UI Start/Kill
+    // it; dropping it (on exit) stops Python.
+    #[cfg(feature = "python-asr-fallback")]
+    let ctl = {
+        let port = parse_port(&cfg.typhoon_url);
+        let ctl = service::ServiceCtl::new("cpu", port);
         let shared = shared.clone();
         std::thread::spawn(move || service::monitor(shared, port));
-    }
+        ctl
+    };
 
     // The pipeline runs off the main thread; eframe must own the main thread.
     {
@@ -50,11 +54,20 @@ fn main() -> Result<()> {
         std::thread::spawn(move || worker::run(cfg, shared));
     }
 
-    // Blocks until the user quits the window; then `ctl` drops → stops Python.
-    ui::run(shared, ctl)
+    // Blocks until the user quits the window.
+    #[cfg(feature = "python-asr-fallback")]
+    {
+        ui::run(shared, ctl)
+    }
+    #[cfg(not(feature = "python-asr-fallback"))]
+    {
+        ui::run(shared)
+    }
 }
 
 /// Extract the port from a `http://host:port` URL (defaults to 8765).
+/// Only used by the python-asr-fallback build.
+#[cfg(feature = "python-asr-fallback")]
 fn parse_port(url: &str) -> u16 {
     url.trim_end_matches('/')
         .rsplit(':')

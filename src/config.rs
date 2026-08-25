@@ -13,7 +13,12 @@ pub struct Config {
     pub target_secondary: String,
     #[serde(default = "default_osc")]
     pub osc_addr: String,
-    /// Base URL of the local Typhoon ASR service (service/server.py).
+    /// Base URL of the local Typhoon Python service (service/server.py).
+    /// NOT gated behind `python-asr-fallback`, even though the default build
+    /// never uses it for ASR: `mt_backend = "nllb"` also reaches this same
+    /// service's `/translate` endpoint (src/mt.rs) and NLLB hasn't been
+    /// retired yet (see ticket #9 on the tracker) - that ticket is what
+    /// eventually removes this field's remaining reason to exist.
     #[serde(default = "default_typhoon_url")]
     pub typhoon_url: String,
 

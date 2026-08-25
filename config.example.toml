@@ -17,8 +17,12 @@ target_secondary = "EN-US"   # English
 # VRChat OSC endpoint (default VRChat listener).
 osc_addr = "127.0.0.1:9000"
 
-# Local Typhoon ASR service. The app auto-launches the bundled service\server.exe;
-# leave this as-is unless you run the service elsewhere.
+# Local Typhoon Python service URL. NOT used by the default build (ASR runs
+# in-process - see README). Only relevant if you built with
+# `--features python-asr-fallback` (auto-launches service\server.exe), or if
+# you're using the offline `nllb` translation backend below, which still runs
+# through this same local service. Leave this as-is unless you run the
+# service elsewhere.
 typhoon_url = "http://127.0.0.1:8765"
 
 # Translation backend:

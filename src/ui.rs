@@ -2,11 +2,17 @@
 //!
 //! eframe owns the main thread; the audio pipeline runs on the worker thread and
 //! publishes into `Shared`, which we read once per frame here. Closing the window
-//! hides it to the tray; "Quit" (button or tray menu) actually exits, which drops
-//! the `Service` guard back in `main` and stops the Python service.
+//! hides it to the tray; "Quit" (button or tray menu) actually exits.
+//!
+//! Under `--features python-asr-fallback` only: quitting also drops the
+//! `Service` guard back in `main`, stopping the Python service. The default
+//! build never launches one, so this doesn't apply there.
 
+#[cfg(feature = "python-asr-fallback")]
 use crate::service::ServiceCtl;
-use crate::state::{Health, ServerState, Shared};
+#[cfg(feature = "python-asr-fallback")]
+use crate::state::ServerState;
+use crate::state::{Health, Shared};
 use anyhow::Result;
 use eframe::egui::{self, Color32, RichText};
 use std::sync::Arc;
@@ -25,24 +31,39 @@ const RED: Color32 = Color32::from_rgb(0xB4, 0x45, 0x3A);
 const TAN: Color32 = Color32::from_rgb(0xC9, 0x96, 0x6C);
 const HAIR: Color32 = Color32::from_rgb(0xE5, 0xE2, 0xDA);
 
-pub fn run(shared: Arc<Shared>, ctl: Arc<ServiceCtl>) -> Result<()> {
-    let opts = eframe::NativeOptions {
+fn native_options() -> eframe::NativeOptions {
+    eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([440.0, 600.0])
             .with_min_inner_size([380.0, 480.0])
             .with_title("vrc-translate"),
         ..Default::default()
-    };
+    }
+}
+
+#[cfg(feature = "python-asr-fallback")]
+pub fn run(shared: Arc<Shared>, ctl: Arc<ServiceCtl>) -> Result<()> {
     eframe::run_native(
         "vrc-translate",
-        opts,
+        native_options(),
         Box::new(|cc| Ok(Box::new(App::new(cc, shared, ctl)))),
+    )
+    .map_err(|e| anyhow::anyhow!("eframe failed: {e}"))
+}
+
+#[cfg(not(feature = "python-asr-fallback"))]
+pub fn run(shared: Arc<Shared>) -> Result<()> {
+    eframe::run_native(
+        "vrc-translate",
+        native_options(),
+        Box::new(|cc| Ok(Box::new(App::new(cc, shared)))),
     )
     .map_err(|e| anyhow::anyhow!("eframe failed: {e}"))
 }
 
 struct App {
     shared: Arc<Shared>,
+    #[cfg(feature = "python-asr-fallback")]
     ctl: Arc<ServiceCtl>,
     _tray: Option<TrayIcon>,
     show_id: Option<MenuId>,
@@ -53,31 +74,60 @@ struct App {
     meter: f32, // smoothed mic level
 }
 
+/// Setup shared by both build configurations: fonts, visuals, tray icon.
+struct CommonParts {
+    tray: Option<TrayIcon>,
+    show_id: Option<MenuId>,
+    mute_id: Option<MenuId>,
+    quit_id: Option<MenuId>,
+}
+
+fn setup_common(cc: &eframe::CreationContext<'_>) -> CommonParts {
+    install_fonts(&cc.egui_ctx);
+
+    let mut v = egui::Visuals::light();
+    v.panel_fill = IVORY;
+    v.window_fill = IVORY;
+    v.override_text_color = Some(CHAR);
+    cc.egui_ctx.set_visuals(v);
+
+    let (tray, show_id, mute_id, quit_id) = match build_tray() {
+        Ok((t, a, b, c)) => (Some(t), Some(a), Some(b), Some(c)),
+        Err(e) => {
+            eprintln!("[tray] disabled: {e}");
+            (None, None, None, None)
+        }
+    };
+
+    CommonParts { tray, show_id, mute_id, quit_id }
+}
+
 impl App {
+    #[cfg(feature = "python-asr-fallback")]
     fn new(cc: &eframe::CreationContext<'_>, shared: Arc<Shared>, ctl: Arc<ServiceCtl>) -> App {
-        install_fonts(&cc.egui_ctx);
-
-        let mut v = egui::Visuals::light();
-        v.panel_fill = IVORY;
-        v.window_fill = IVORY;
-        v.override_text_color = Some(CHAR);
-        cc.egui_ctx.set_visuals(v);
-
-        let (tray, show_id, mute_id, quit_id) = match build_tray() {
-            Ok((t, a, b, c)) => (Some(t), Some(a), Some(b), Some(c)),
-            Err(e) => {
-                eprintln!("[tray] disabled: {e}");
-                (None, None, None, None)
-            }
-        };
-
+        let c = setup_common(cc);
         App {
             shared,
             ctl,
-            _tray: tray,
-            show_id,
-            mute_id,
-            quit_id,
+            _tray: c.tray,
+            show_id: c.show_id,
+            mute_id: c.mute_id,
+            quit_id: c.quit_id,
+            visible: true,
+            quitting: false,
+            meter: 0.0,
+        }
+    }
+
+    #[cfg(not(feature = "python-asr-fallback"))]
+    fn new(cc: &eframe::CreationContext<'_>, shared: Arc<Shared>) -> App {
+        let c = setup_common(cc);
+        App {
+            shared,
+            _tray: c.tray,
+            show_id: c.show_id,
+            mute_id: c.mute_id,
+            quit_id: c.quit_id,
             visible: true,
             quitting: false,
             meter: 0.0,
@@ -168,39 +218,45 @@ impl eframe::App for App {
             );
             ui.add_space(8.0);
 
-            // Server status + manual Start/Kill. The status comes from the
-            // background monitor; the buttons run off-thread so the UI never
-            // blocks on the (slow) spawn/kill calls.
-            let (stext, scolor) = match snap.server {
-                ServerState::Running => ("Server running", OKG),
-                ServerState::Loading => ("Server loading…", TAN),
-                ServerState::Stopped => ("Server stopped", RED),
-                ServerState::Foreign => ("Other service on port", RED),
-                ServerState::Unknown => ("Server …", GREY),
-            };
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("●").color(scolor));
-                ui.label(RichText::new(stext).size(12.0).color(GREY));
-            });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let up = matches!(snap.server, ServerState::Running | ServerState::Loading);
-                if ui
-                    .add_enabled(!up, egui::Button::new("Start server").rounding(6.0))
-                    .clicked()
-                {
-                    let ctl = self.ctl.clone();
-                    std::thread::spawn(move || ctl.start());
-                }
-                if ui
-                    .add_enabled(up, egui::Button::new("Kill server").rounding(6.0))
-                    .clicked()
-                {
-                    let ctl = self.ctl.clone();
-                    std::thread::spawn(move || ctl.kill());
-                }
-            });
-            ui.add_space(10.0);
+            // Server status + manual Start/Kill. Only in the python-asr-fallback
+            // build - the default build runs ASR in-process, with no separate
+            // service to show a status for or manage.
+            #[cfg(feature = "python-asr-fallback")]
+            {
+                // The status comes from the background monitor; the buttons
+                // run off-thread so the UI never blocks on the (slow)
+                // spawn/kill calls.
+                let (stext, scolor) = match snap.server {
+                    ServerState::Running => ("Server running", OKG),
+                    ServerState::Loading => ("Server loading…", TAN),
+                    ServerState::Stopped => ("Server stopped", RED),
+                    ServerState::Foreign => ("Other service on port", RED),
+                    ServerState::Unknown => ("Server …", GREY),
+                };
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("●").color(scolor));
+                    ui.label(RichText::new(stext).size(12.0).color(GREY));
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let up = matches!(snap.server, ServerState::Running | ServerState::Loading);
+                    if ui
+                        .add_enabled(!up, egui::Button::new("Start server").rounding(6.0))
+                        .clicked()
+                    {
+                        let ctl = self.ctl.clone();
+                        std::thread::spawn(move || ctl.start());
+                    }
+                    if ui
+                        .add_enabled(up, egui::Button::new("Kill server").rounding(6.0))
+                        .clicked()
+                    {
+                        let ctl = self.ctl.clone();
+                        std::thread::spawn(move || ctl.kill());
+                    }
+                });
+                ui.add_space(10.0);
+            }
 
             // Mic level meter.
             ui.label(RichText::new("INPUT LEVEL").size(10.0).color(GREY));

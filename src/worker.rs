@@ -2,7 +2,6 @@
 //! and publishing results into `Shared` for the UI. This is the same flow that
 //! used to live in `main`, plus health reporting and a mic-level meter feed.
 
-use crate::asr::TyphoonAsr;
 use crate::audio;
 use crate::config::Config;
 use crate::mt::Translator;
@@ -14,6 +13,17 @@ use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
+
+// The STT backend is a compile-time either/or (ticket #7): the default build
+// runs ASR in-process; `--features python-asr-fallback` swaps in the legacy
+// HTTP client instead. Both share the same `new()`/`transcribe(&self, ...)`
+// seam, so nothing else in this file needs to know which one it's holding.
+#[cfg(not(feature = "python-asr-fallback"))]
+use crate::asr::TyphoonAsr as Stt;
+#[cfg(feature = "python-asr-fallback")]
+use crate::typhoon::Typhoon as Stt;
+#[cfg(feature = "python-asr-fallback")]
+use std::time::Duration;
 
 /// How many recent Thai utterances to feed DeepL as `context`.
 const CONTEXT_UTTERANCES: usize = 3;
@@ -27,7 +37,7 @@ pub fn run(cfg: Config, shared: Arc<Shared>) {
         s.stt = Health::Connecting;
     });
 
-    let stt = match load_stt(&shared) {
+    let stt = match load_stt(&cfg, &shared) {
         Some(t) => {
             shared.update(|s| s.stt = Health::Ok);
             t
@@ -142,13 +152,43 @@ pub fn run(cfg: Config, shared: Arc<Shared>) {
 /// Load the in-process ASR model. Unlike the old HTTP client, there's no
 /// separate process to race — this either loads (typically ~1s, per the
 /// validated prototype) or fails outright, so no retry loop is needed.
-fn load_stt(shared: &Arc<Shared>) -> Option<TyphoonAsr> {
-    match TyphoonAsr::new() {
+#[cfg(not(feature = "python-asr-fallback"))]
+fn load_stt(_cfg: &Config, shared: &Arc<Shared>) -> Option<Stt> {
+    match Stt::new() {
         Ok(t) => Some(t),
         Err(e) => {
             shared.log(format!("STT: {e}"));
             eprintln!("STT init error: {e}");
             None
+        }
+    }
+}
+
+/// Wait for the Typhoon Python service to come up and finish loading its
+/// model. On a cold start we auto-launch the service, so this races the
+/// ~10-20s model load. `/health` returns 503 (or the connection is refused)
+/// until the model is ready, both of which fail `Typhoon::new`; retry on a
+/// ~90s budget rather than giving up on the first probe.
+#[cfg(feature = "python-asr-fallback")]
+fn load_stt(cfg: &Config, shared: &Arc<Shared>) -> Option<Stt> {
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let mut announced = false;
+    loop {
+        match Stt::new(&cfg.typhoon_url) {
+            Ok(t) => return Some(t),
+            Err(e) if Instant::now() < deadline => {
+                if !announced {
+                    shared.update(|s| s.status = "loading Typhoon model…".into());
+                    announced = true;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+                let _ = &e; // retrying; detail only matters if we run out of time
+            }
+            Err(e) => {
+                shared.log(format!("STT: {e}"));
+                eprintln!("STT init error: {e}");
+                return None;
+            }
         }
     }
 }
@@ -162,7 +202,7 @@ pub fn run_headless(cfg: Config) -> Result<()> {
 
 fn handle(
     samples: &[f32],
-    stt: &TyphoonAsr,
+    stt: &Stt,
     mt: &Translator,
     vrc: &Vrc,
     cfg: &Config,
