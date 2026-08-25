@@ -61,7 +61,7 @@ notes".)
 | **Translation key** | A **DeepL** API key (free tier works) for the default backend, **or** an **Anthropic** key for `claude`, **or** no key at all for the offline `nllb` backend (being retired - see open issues). |
 | **Network** | Internet for DeepL/Claude calls (and, once, for the model download during `export_onnx.py`). No network needed at runtime beyond translation calls. |
 
-> **No toolchain needed for end users:** `powershell -ExecutionPolicy Bypass -File package.ps1` builds a standalone `dist-bundle/` (Rust app + frozen Python service) that runs with **neither Rust nor Python** installed — just drop in your `config.toml` and run.
+> **No toolchain needed for end users:** `powershell -ExecutionPolicy Bypass -File package.ps1` builds a standalone `dist-bundle/` (the exe + the ONNX model files, no Python) that runs with **neither Rust nor Python** installed — just drop in your `config.toml` and run.
 
 ## Run (one step)
 

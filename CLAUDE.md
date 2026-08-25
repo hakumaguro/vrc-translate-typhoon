@@ -43,9 +43,9 @@ cargo test
 # DeepL latency benchmark (cold vs warm vs idle connection)
 cargo run --release --example deepl_bench
 
-# Package a standalone Windows bundle. Output in dist-bundle/. (Still bundles
-# the old frozen Python service as of this writing — issue #8 on the tracker
-# updates this to ship the ONNX model files instead.)
+# Package a standalone Windows bundle. Output in dist-bundle/. Ships the ONNX
+# model files as data (no Python/PyInstaller) - ONNX Runtime is statically
+# linked into the exe, so nothing else needs bundling.
 powershell -ExecutionPolicy Bypass -File package.ps1
 ```
 
