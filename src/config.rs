@@ -13,12 +13,13 @@ pub struct Config {
     pub target_secondary: String,
     #[serde(default = "default_osc")]
     pub osc_addr: String,
-    /// Base URL of the local Typhoon Python service (service/server.py).
-    /// NOT gated behind `python-asr-fallback`, even though the default build
-    /// never uses it for ASR: `mt_backend = "nllb"` also reaches this same
-    /// service's `/translate` endpoint (src/mt.rs) and NLLB hasn't been
-    /// retired yet (see ticket #9 on the tracker) - that ticket is what
-    /// eventually removes this field's remaining reason to exist.
+    /// Base URL of the local Typhoon Python service (service/server.py). Only
+    /// meaningful under the `python-asr-fallback` Cargo feature - the default
+    /// build runs ASR in-process and never reads this. (Used to also be
+    /// needed by the `nllb` translation backend, which reached this same
+    /// service's `/translate` endpoint; NLLB was retired outright rather
+    /// than ported to Rust - see ticket #9 on the tracker.)
+    #[cfg(feature = "python-asr-fallback")]
     #[serde(default = "default_typhoon_url")]
     pub typhoon_url: String,
 
@@ -31,13 +32,9 @@ pub struct Config {
     /// Claude model id. Default is Haiku for low latency; override for quality.
     #[serde(default = "default_claude_model")]
     pub claude_model: String,
-
-    /// NLLB model id (HuggingFace) for mt_backend = "nllb". The default 600M is
-    /// fast on CPU; "facebook/nllb-200-3.3B" is higher quality but much slower.
-    #[serde(default = "default_nllb_model")]
-    pub nllb_model: String,
 }
 
+#[cfg(feature = "python-asr-fallback")]
 fn default_typhoon_url() -> String {
     "http://127.0.0.1:8765".into()
 }
@@ -58,9 +55,6 @@ fn default_mt_backend() -> String {
 }
 fn default_claude_model() -> String {
     "claude-haiku-4-5".into()
-}
-fn default_nllb_model() -> String {
-    "facebook/nllb-200-distilled-600M".into()
 }
 
 impl Config {

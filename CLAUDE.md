@@ -124,11 +124,11 @@ They communicate through `src/state.rs::Shared` — lock-free atomics for hot va
   casual VRChat-register system prompt; understands idioms/context DeepL misses.
   Falls back to DeepL per-utterance on any error so the chatbox never goes blank.
   Talks to `POST /v1/messages` over raw reqwest (no official Rust SDK).
-- `nllb` (`src/nllb.rs`) — free/offline NLLB-200; runs *inside the same Python
-  service* via `/translate`, no extra process or key. Lazily loaded on first call.
-  Since the default build no longer auto-launches that service (ASR runs
-  in-process now), `nllb` needs `service/server.py` started manually to work.
-  Being retired outright (issue #9 on the tracker), not ported to Rust.
+
+The offline `nllb` backend (NLLB-200, run inside `service/server.py`'s
+`/translate` endpoint) was retired outright rather than ported to Rust —
+`deepl`/`claude` already cover translation in pure Rust. `mt_backend = "nllb"`
+now fails with a clear error at startup instead of doing anything.
 
 The worker keeps a rolling window of the last 3 Thai utterances and passes them as
 translation context to disambiguate dropped subjects/idioms. "Thai-only" mode
@@ -143,10 +143,9 @@ ids. Note: `claude_model` defaults to `claude-haiku-4-5` (low latency); switch t
 `claude-sonnet-4-6` / `claude-opus-4-8` for quality.
 
 `typhoon_url` is **not read by the default build's ASR** (which runs
-in-process) — it's only used by the `python-asr-fallback` build, and by
-`mt_backend = "nllb"` (which reaches the same local Python service's
-`/translate` endpoint). Once NLLB is retired (issue #9), this field's only
-remaining purpose is the fallback build.
+in-process) — it's only used by the `python-asr-fallback` build (gated behind
+that Cargo feature in `src/config.rs` too, now that NLLB — its other former
+consumer — is retired).
 
 `package.ps1` ships `config.example.toml` as the bundle's `config.toml` — never
 bundle the real key-bearing `config.toml`.

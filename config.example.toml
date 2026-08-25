@@ -18,18 +18,14 @@ target_secondary = "EN-US"   # English
 osc_addr = "127.0.0.1:9000"
 
 # Local Typhoon Python service URL. NOT used by the default build (ASR runs
-# in-process - see README). Only relevant if you built with
-# `--features python-asr-fallback` (auto-launches service\server.exe), or if
-# you're using the offline `nllb` translation backend below, which still runs
-# through this same local service. Leave this as-is unless you run the
-# service elsewhere.
+# in-process - see README) - only relevant if you built with
+# `--features python-asr-fallback` (auto-launches service\server.exe). Ignored
+# entirely otherwise; leave this as-is unless you run the service elsewhere.
 typhoon_url = "http://127.0.0.1:8765"
 
 # Translation backend:
 #   "deepl"  — fast, free, needs deepl_key. Good for clear sentences.
 #   "claude" — best idioms/context, small per-utterance cost, needs anthropic_key.
-#   "nllb"   — free + fully offline, runs in the local service. No key needed.
-#              More literal than deepl/claude; first use downloads ~2.4GB.
 mt_backend = "deepl"
 
 # Anthropic API key. Required ONLY when mt_backend = "claude".
@@ -38,7 +34,3 @@ anthropic_key = ""
 # Claude model. Default Haiku = low latency for real-time chat.
 # For higher quality (slower): "claude-sonnet-4-6" or "claude-opus-4-8".
 claude_model = "claude-haiku-4-5"
-
-# NLLB model for mt_backend = "nllb". Default 600M is fast on CPU;
-# "facebook/nllb-200-3.3B" is higher quality but much slower.
-nllb_model = "facebook/nllb-200-distilled-600M"

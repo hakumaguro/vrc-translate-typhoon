@@ -27,64 +27,6 @@ for _stream in (sys.stdout, sys.stderr):
 MODEL = None
 LOCK = threading.Lock()  # NeMo transcribe isn't guaranteed thread-safe; serialize
 
-# --- Optional NLLB translation backend --------------------------------------
-# A free, fully-offline alternative to DeepL/Claude, exposed at /translate. It's
-# loaded LAZILY on the first /translate call, so the ASR-only path pays nothing
-# for it. transformers + torch are already in the venv (NeMo deps), so this adds
-# no new dependency — only a ~2.4GB model download on first use.
-DEVICE = "cpu"  # set from --device in main()
-MT_MODELS = {}  # model_id -> (tokenizer, model), cached after first load
-MT_LOCK = threading.Lock()
-
-# DeepL-style language code (e.g. "EN-US", "JA", "th") -> FLORES-200 code.
-FLORES = {
-    "th": "tha_Thai", "en": "eng_Latn", "ja": "jpn_Jpan", "zh": "zho_Hans",
-    "ko": "kor_Hang", "fr": "fra_Latn", "de": "deu_Latn", "es": "spa_Latn",
-    "vi": "vie_Latn", "id": "ind_Latn",
-}
-
-
-def _flores(code: str) -> str:
-    base = code.split("-")[0].lower()
-    if base not in FLORES:
-        raise ValueError(f"unsupported language code for NLLB: {code!r}")
-    return FLORES[base]
-
-
-def load_mt(model_id: str):
-    """Lazily load + cache an NLLB model by id. Caller must hold MT_LOCK."""
-    cached = MT_MODELS.get(model_id)
-    if cached is not None:
-        return cached
-    t = time.time()
-    print(f"loading NLLB {model_id} on {DEVICE} (first run downloads ~2.4GB) ...", flush=True)
-    from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
-
-    tok = AutoTokenizer.from_pretrained(model_id)
-    model = AutoModelForSeq2SeqLM.from_pretrained(model_id).to(DEVICE).eval()
-    MT_MODELS[model_id] = (tok, model)
-    print(f"NLLB ready in {time.time() - t:.1f}s", flush=True)
-    return tok, model
-
-
-def _translate_nllb(model_id: str, text: str, src_code: str, tgt_codes):
-    """Translate `text` into every target. One encode, reused across targets
-    (only the decoder's forced BOS language token differs)."""
-    import torch
-
-    src = _flores(src_code)
-    with MT_LOCK:
-        tok, model = load_mt(model_id)
-        tok.src_lang = src
-        enc = tok(text, return_tensors="pt").to(DEVICE)
-        outs = []
-        for tgt in tgt_codes:
-            bos = tok.convert_tokens_to_ids(_flores(tgt))
-            with torch.no_grad():
-                gen = model.generate(**enc, forced_bos_token_id=bos, max_new_tokens=128)
-            outs.append(tok.batch_decode(gen, skip_special_tokens=True)[0].strip())
-    return outs
-
 
 def load_model(device: str):
     global MODEL
@@ -149,8 +91,6 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/transcribe":
             self._handle_transcribe()
-        elif self.path == "/translate":
-            self._handle_translate()
         elif self.path == "/shutdown":
             self._handle_shutdown()
         else:
@@ -191,26 +131,6 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
-    def _handle_translate(self):
-        length = int(self.headers.get("Content-Length", 0))
-        try:
-            req = json.loads(self.rfile.read(length) or b"{}")
-            text = req.get("text", "")
-            source = req.get("source", "th")
-            targets = list(req.get("targets", []))
-            model_id = req.get("model") or "facebook/nllb-200-distilled-600M"
-            if not text.strip():
-                self._json(200, {"translations": ["" for _ in targets]})
-                return
-            t = time.time()
-            outs = _translate_nllb(model_id, text, source, targets)
-            print(f"  translate {int((time.time() - t) * 1000)}ms -> {outs!r}", flush=True)
-            self._json(200, {"translations": outs})
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
-            self._json(500, {"error": f"{type(e).__name__}: {e}"})
-
     def log_message(self, *_):  # silence default per-request logging
         pass
 
@@ -220,9 +140,6 @@ def main():
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--device", default="cpu", help="cpu | cuda")
     args = ap.parse_args()
-
-    global DEVICE
-    DEVICE = args.device
 
     load_model(args.device)
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)

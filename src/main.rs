@@ -7,7 +7,6 @@ mod audio;
 mod claude;
 mod config;
 mod mt;
-mod nllb;
 mod osc;
 #[cfg(feature = "python-asr-fallback")]
 mod service;

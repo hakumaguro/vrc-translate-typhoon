@@ -58,7 +58,7 @@ notes".)
 | **ASR model files** | `service/typhoon_export/*.onnx` + `vocab.txt` (~480 MB) - regenerate with `service/export_onnx.py` (one-time, needs Python 3.12 + `service/.venv`; see "Setup notes"). Not needed at runtime once generated. |
 | **RAM** | ~2 GB free for the loaded model. |
 | **GPU** | Not used - the in-process ASR runs on CPU only (already fast enough; see `docs/research/pure-rust-asr-feasibility.md`). |
-| **Translation key** | A **DeepL** API key (free tier works) for the default backend, **or** an **Anthropic** key for `claude`, **or** no key at all for the offline `nllb` backend (being retired - see open issues). |
+| **Translation key** | A **DeepL** API key (free tier works) for the default backend, **or** an **Anthropic** key for `claude`. |
 | **Network** | Internet for DeepL/Claude calls (and, once, for the model download during `export_onnx.py`). No network needed at runtime beyond translation calls. |
 
 > **No toolchain needed for end users:** `powershell -ExecutionPolicy Bypass -File package.ps1` builds a standalone `dist-bundle/` (the exe + the ONNX model files, no Python) that runs with **neither Rust nor Python** installed — just drop in your `config.toml` and run.

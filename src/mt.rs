@@ -4,7 +4,6 @@
 
 use crate::claude::Claude;
 use crate::config::Config;
-use crate::nllb::Nllb;
 use crate::translate::DeepL;
 use anyhow::Result;
 
@@ -13,8 +12,6 @@ pub enum Translator {
     /// Claude with a DeepL fallback used per-utterance when Claude errors
     /// (no credit, rate limit, network) — so the chatbox never goes blank.
     Claude { claude: Claude, fallback: DeepL },
-    /// Local NLLB-200 via the Python service — free and fully offline.
-    Nllb(Nllb),
 }
 
 impl Translator {
@@ -32,9 +29,8 @@ impl Translator {
                     fallback: DeepL::new(&cfg.deepl_key),
                 })
             }
-            "nllb" => Ok(Translator::Nllb(Nllb::new(&cfg.typhoon_url, &cfg.nllb_model))),
             other => anyhow::bail!(
-                "unknown mt_backend \"{other}\" (use \"deepl\", \"claude\", or \"nllb\")"
+                "unknown mt_backend \"{other}\" (use \"deepl\" or \"claude\" - \"nllb\" was retired)"
             ),
         }
     }
@@ -44,7 +40,6 @@ impl Translator {
         match self {
             Translator::Deepl(_) => "DeepL",
             Translator::Claude { .. } => "Claude",
-            Translator::Nllb(_) => "NLLB",
         }
     }
 
@@ -53,7 +48,6 @@ impl Translator {
         match self {
             Translator::Deepl(_) => None,
             Translator::Claude { claude, .. } => Some(claude.model()),
-            Translator::Nllb(n) => Some(n.model()),
         }
     }
 
@@ -81,17 +75,44 @@ impl Translator {
                     }
                 }
             }
-
-            // Local NLLB returns both languages in one request. It's offline,
-            // so there's no sensible fallback — degrade to empty on error.
-            Translator::Nllb(n) => match n.translate_pair(text, source, primary, secondary) {
-                Ok(pair) => pair,
-                Err(e) => {
-                    eprintln!("nllb translate error: {e}");
-                    (String::new(), String::new())
-                }
-            },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg_with_backend(backend: &str) -> Config {
+        let toml_str = format!(
+            "deepl_key = \"\"\nmt_backend = \"{backend}\"\n"
+        );
+        toml::from_str(&toml_str).expect("parse test config")
+    }
+
+    #[test]
+    fn nllb_backend_is_rejected_with_a_clear_error() {
+        let cfg = cfg_with_backend("nllb");
+        let result = Translator::from_config(&cfg);
+        let msg = result.err().expect("nllb should no longer be accepted").to_string();
+        assert!(msg.contains("nllb"), "error should mention nllb, got: {msg}");
+        assert!(msg.contains("retired"), "error should say it was retired, got: {msg}");
+    }
+
+    #[test]
+    fn deepl_backend_still_works() {
+        let cfg = cfg_with_backend("deepl");
+        assert!(Translator::from_config(&cfg).is_ok());
+    }
+
+    #[test]
+    fn claude_backend_without_key_still_errors_clearly() {
+        // Unaffected by the NLLB removal - a quick regression check that the
+        // existing claude-needs-a-key validation still works.
+        let cfg = cfg_with_backend("claude");
+        let result = Translator::from_config(&cfg);
+        let msg = result.err().expect("claude with no key should error").to_string();
+        assert!(msg.contains("anthropic_key"));
     }
 }
 
