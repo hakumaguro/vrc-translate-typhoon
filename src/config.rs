@@ -13,15 +13,6 @@ pub struct Config {
     pub target_secondary: String,
     #[serde(default = "default_osc")]
     pub osc_addr: String,
-    /// Base URL of the local Typhoon Python service (service/server.py). Only
-    /// meaningful under the `python-asr-fallback` Cargo feature - the default
-    /// build runs ASR in-process and never reads this. (Used to also be
-    /// needed by the `nllb` translation backend, which reached this same
-    /// service's `/translate` endpoint; NLLB was retired outright rather
-    /// than ported to Rust - see ticket #9 on the tracker.)
-    #[cfg(feature = "python-asr-fallback")]
-    #[serde(default = "default_typhoon_url")]
-    pub typhoon_url: String,
 
     /// Translation backend: "deepl" or "claude".
     #[serde(default = "default_mt_backend")]
@@ -32,12 +23,14 @@ pub struct Config {
     /// Claude model id. Default is Haiku for low latency; override for quality.
     #[serde(default = "default_claude_model")]
     pub claude_model: String,
+
+    /// Starting input gain in dB, applied to mic samples before VAD/ASR.
+    /// Adjustable live from the UI's Microphone panel; this is just the
+    /// value at startup (and the only way to set it in `--headless` mode).
+    #[serde(default)]
+    pub mic_gain_db: f32,
 }
 
-#[cfg(feature = "python-asr-fallback")]
-fn default_typhoon_url() -> String {
-    "http://127.0.0.1:8765".into()
-}
 fn default_source() -> String {
     "th".into()
 }

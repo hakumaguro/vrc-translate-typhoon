@@ -17,12 +17,6 @@ target_secondary = "EN-US"   # English
 # VRChat OSC endpoint (default VRChat listener).
 osc_addr = "127.0.0.1:9000"
 
-# Local Typhoon Python service URL. NOT used by the default build (ASR runs
-# in-process - see README) - only relevant if you built with
-# `--features python-asr-fallback` (auto-launches service\server.exe). Ignored
-# entirely otherwise; leave this as-is unless you run the service elsewhere.
-typhoon_url = "http://127.0.0.1:8765"
-
 # Translation backend:
 #   "deepl"  — fast, free, needs deepl_key. Good for clear sentences.
 #   "claude" — best idioms/context, small per-utterance cost, needs anthropic_key.
@@ -34,3 +28,8 @@ anthropic_key = ""
 # Claude model. Default Haiku = low latency for real-time chat.
 # For higher quality (slower): "claude-sonnet-4-6" or "claude-opus-4-8".
 claude_model = "claude-haiku-4-5"
+
+# Starting mic input gain, in dB (range used by the UI slider: -12..+12).
+# Boosts or cuts the input before it reaches VAD/ASR. Also adjustable live
+# from the app's Microphone panel; this is just the value at startup.
+mic_gain_db = 0.0

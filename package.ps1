@@ -7,13 +7,12 @@
 #   dist-bundle\vrc-translate-typhoon\        (the runnable folder)
 #   dist-bundle\vrc-translate-typhoon.zip     (zip of the same)
 #
-# Steps: build the Rust app (release, default pure-Rust ASR - no
-# python-asr-fallback), then assemble it plus the ONNX model files and config
-# into one folder. No Python, no PyInstaller: ASR runs in-process (src/asr.rs)
-# and ONNX Runtime is statically linked into the exe (verified empirically
-# during ticket #8 - running the built exe from a directory with no
-# onnxruntime.dll/DirectML.dll present works fine; nothing needs bundling
-# beyond the exe itself and the model data files below).
+# Steps: build the Rust app (release), then assemble it plus the ONNX model
+# files and config into one folder. No Python, no PyInstaller: ASR runs
+# in-process (src/asr.rs) and ONNX Runtime is statically linked into the exe
+# (verified empirically during ticket #8 - running the built exe from a
+# directory with no onnxruntime.dll/DirectML.dll present works fine; nothing
+# needs bundling beyond the exe itself and the model data files below).
 
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot

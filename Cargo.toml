@@ -6,15 +6,10 @@ edition = "2024"
 # STT runs in-process (src/asr.rs) via `ort` (ONNX Runtime) — a Rust port of
 # the typhoon-asr-realtime transducer, exported to ONNX and driven by a
 # hand-written decode loop. Validated at 94% exact-transcript parity vs. the
-# original Python/NeMo service (see issue #3's resolution comment). This is
-# the default build. The old Python HTTP service (src/typhoon.rs,
-# src/service.rs) is a compile-time ALTERNATE build behind the
-# `python-asr-fallback` feature below — not a runtime option, and not
-# compiled into the default binary at all.
-[features]
-default = []
-python-asr-fallback = []
-
+# original Python/NeMo service (see issue #3's resolution comment). The old
+# Python HTTP service this replaced (src/typhoon.rs, src/service.rs) was
+# migration scaffolding behind a `python-asr-fallback` feature; both were
+# deleted once the in-process ASR was validated on real usage (issue #10).
 [dependencies]
 anyhow = "1.0.102"
 cpal = "0.18.1"

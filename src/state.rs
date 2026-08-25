@@ -8,6 +8,11 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 
+/// Bounds for `Shared::mic_gain_db` / `set_mic_gain_db`, matching the UI's
+/// slider range (`ui.rs`).
+pub const MIC_GAIN_DB_MIN: f32 = -12.0;
+pub const MIC_GAIN_DB_MAX: f32 = 12.0;
+
 /// Component status, rendered as a colored dot in the UI.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum Health {
@@ -16,26 +21,6 @@ pub enum Health {
     Ok,
     Warn,
     Down,
-}
-
-/// Live status of the Typhoon Python service, polled by a background monitor and
-/// shown (with Start/Kill controls) in the UI. Only relevant under the
-/// `python-asr-fallback` Cargo feature - the default build runs ASR
-/// in-process, with no separate service to have a status.
-#[cfg(feature = "python-asr-fallback")]
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub enum ServerState {
-    /// Not yet probed.
-    #[default]
-    Unknown,
-    /// Nothing is listening on the port.
-    Stopped,
-    /// Up, but still loading the model (health says not ready).
-    Loading,
-    /// Up and ready to transcribe.
-    Running,
-    /// Something else is on the port (not the Typhoon service).
-    Foreign,
 }
 
 /// A copy of the displayable state, taken once per UI frame.
@@ -51,9 +36,6 @@ pub struct Snapshot {
     pub stt: Health,
     pub tr: Health,
     pub osc: Health,
-    /// Live status of the Python ASR service (see the monitor in `service.rs`).
-    #[cfg(feature = "python-asr-fallback")]
-    pub server: ServerState,
     pub status: String,
     pub utterances: u32,
     pub log: Vec<String>,
@@ -68,16 +50,22 @@ pub struct Shared {
     /// When false, skip translation and send the recognized Thai straight to the
     /// chatbox ("Thai-only" mode).
     translate: AtomicBool,
-    mic_level: AtomicU32, // f32 bits — RMS of the latest audio batch (0..~0.3)
+    mic_level: AtomicU32, // f32 bits — RMS of the latest audio batch (0..~0.3), post-gain
+    mic_gain_db: AtomicU32, // f32 bits — user-adjustable input gain, applied before VAD/ASR
     inner: Mutex<Snapshot>,
 }
 
 impl Shared {
     pub fn new() -> Shared {
+        Shared::with_gain(0.0)
+    }
+
+    pub fn with_gain(mic_gain_db: f32) -> Shared {
         Shared {
             muted: AtomicBool::new(false),
             translate: AtomicBool::new(true),
             mic_level: AtomicU32::new(0),
+            mic_gain_db: AtomicU32::new(mic_gain_db.clamp(MIC_GAIN_DB_MIN, MIC_GAIN_DB_MAX).to_bits()),
             inner: Mutex::new(Snapshot {
                 status: "starting…".into(),
                 ..Default::default()
@@ -114,6 +102,27 @@ impl Shared {
 
     pub fn mic_level(&self) -> f32 {
         f32::from_bits(self.mic_level.load(Ordering::Relaxed))
+    }
+
+    /// Input gain in dB, adjustable live from the UI. Clamped to
+    /// [`MIC_GAIN_DB_MIN`, `MIC_GAIN_DB_MAX`] at every write (not just in the
+    /// UI's slider display) so an out-of-range starting value - e.g. a
+    /// hand-edited `config.toml` - can't silently apply extreme gain to the
+    /// real audio pipeline while the UI shows an already-clamped number.
+    /// Applied to raw mic samples before the level meter, VAD, and ASR ever
+    /// see them.
+    pub fn mic_gain_db(&self) -> f32 {
+        f32::from_bits(self.mic_gain_db.load(Ordering::Relaxed))
+    }
+
+    pub fn set_mic_gain_db(&self, db: f32) {
+        self.mic_gain_db
+            .store(db.clamp(MIC_GAIN_DB_MIN, MIC_GAIN_DB_MAX).to_bits(), Ordering::Relaxed);
+    }
+
+    /// Linear multiplier for `mic_gain_db()` (10^(dB/20)); 1.0 at 0 dB.
+    pub fn mic_gain_linear(&self) -> f32 {
+        10f32.powf(self.mic_gain_db() / 20.0)
     }
 
     pub fn snapshot(&self) -> Snapshot {

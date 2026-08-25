@@ -1,14 +1,14 @@
-//! In-process Thai ASR: replaces the HTTP-based Typhoon Python service
-//! (`src/typhoon.rs`) with a pure-Rust pipeline running the same
+//! In-process Thai ASR: a pure-Rust pipeline running the
 //! `typhoon-asr-realtime` model, exported to ONNX and driven by a
 //! hand-written transducer decode loop (`ort` crate). Ported from the
 //! validated prototype on branch `prototype/typhoon-onnx-decode` — 94%
-//! exact-transcript parity vs. the Python/NeMo baseline across 67 real Thai
-//! clips (see issue #3's resolution comment for full methodology).
+//! exact-transcript parity vs. the original Python/NeMo model (see issue
+//! #3's resolution comment for full methodology). This used to talk to a
+//! local Python HTTP service instead; that path was migration scaffolding,
+//! deleted once this was validated on real usage (issue #10).
 //!
-//! `TyphoonAsr` is a drop-in replacement for `typhoon::Typhoon`: same
-//! `new()` / `transcribe(&self, samples: &[f32]) -> Result<String>` seam,
-//! called from `worker.rs` in exactly the same place.
+//! `TyphoonAsr::new()` / `transcribe(&self, samples: &[f32]) -> Result<String>`
+//! is the seam `worker.rs` calls into.
 
 mod decode;
 mod mel;
@@ -185,13 +185,7 @@ fn load_session(path: &Path) -> Result<Session> {
 
 /// Search the working directory and the executable's directory (plus a few
 /// parents, to cover `target/debug/app.exe`) for `service/typhoon_export/`
-/// containing all three required model files - mirrors `service.rs::locate`'s
-/// existing search strategy for the Python service. Deliberately not shared
-/// with that function: `src/asr` must always compile (the default build),
-/// while `service.rs` is about to move behind the `python-asr-fallback`
-/// Cargo feature (ticket #7) - factoring this out now would either couple
-/// the default build to the soon-to-be-gated module, or require guessing at
-/// #7's eventual shared-helper location today.
+/// containing all three required model files.
 fn locate_model_dir() -> Option<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {

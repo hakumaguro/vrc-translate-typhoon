@@ -15,20 +15,17 @@ original Python/NeMo model (see issue #3's resolution comment on the tracker
 for methodology). Transducers don't hallucinate/loop on short clips the way
 Whisper does, so no dedup logic is needed.
 
-A **legacy build still exists** behind the `python-asr-fallback` Cargo
-feature, which instead talks to a local Python service (`service/server.py`)
-over HTTP — this is temporary migration scaffolding (issue #10 on the
-tracker), kept only until the in-process ASR is validated on real usage, then
-deleted entirely. Don't design new work around it continuing to exist.
+This used to talk to a local Python service (`service/server.py`) over HTTP
+instead; that path (and the `python-asr-fallback` Cargo feature that gated
+it) was migration scaffolding, deleted once the in-process ASR was validated
+on real usage (issue #10 on the tracker). No Python service, no HTTP, no
+second process — don't design new work around either existing.
 
 ## Commands
 
 ```bash
-# Run the GUI app — default build, ASR in-process, no Python (opens status window + tray)
+# Run the GUI app (opens status window + tray)
 cargo run --release
-
-# Legacy Python-service build (temporary, see "python-asr-fallback" above)
-cargo run --release --features python-asr-fallback
 
 # Headless mode — no window/tray
 cargo run --release -- --headless
@@ -71,9 +68,7 @@ py -3.12 -m venv .venv
 .venv\Scripts\python.exe export_onnx.py
 ```
 
-This is the *only* thing that needs Python for the default build — the app
-itself never touches it. (The `python-asr-fallback` build additionally needs
-this same venv's full NeMo/torch runtime to actually run `server.py`.)
+This is the *only* thing that needs Python — the app itself never touches it.
 
 ## Architecture
 
@@ -84,18 +79,10 @@ DeepL/Claude TH→JA/EN ←─────────────────�
    └→ VRChat OSC chatbox
 ```
 
-**One process, by default.** `src/asr.rs::TyphoonAsr` loads two `ort::Session`s
-(encoder, decoder/joint) at worker-thread startup and runs the whole
-mel-spectrogram → encoder → greedy-decode → detokenize pipeline in-process — see
+**One process.** `src/asr.rs::TyphoonAsr` loads two `ort::Session`s (encoder,
+decoder/joint) at worker-thread startup and runs the whole mel-spectrogram →
+encoder → greedy-decode → detokenize pipeline in-process — see
 `src/asr/{mel,decode,vocab}.rs`. No Python, no second process, no HTTP.
-
-Under `--features python-asr-fallback` only: the binary instead auto-launches a
-Python service on startup (`src/service.rs`) and kills it on exit via a `Drop`
-guard, talking to it over HTTP (`src/typhoon.rs`). Before launching it probes the
-port: an already-running Typhoon service is reused; a *foreign* ASR service on the
-same port (e.g. vrc-jp-scribe) is detected via `/health` and refused. This whole
-path — `service.rs`, `typhoon.rs`, the `typhoon_url`-for-ASR usage, the UI's
-Server status row + Start/Kill buttons — only compiles under that feature.
 
 **Threading model** (`src/main.rs`): eframe owns the main thread for the UI; the
 audio→STT→translate→OSC pipeline (`src/worker.rs::run`) runs on a spawned thread.
@@ -109,10 +96,7 @@ They communicate through `src/state.rs::Shared` — lock-free atomics for hot va
 2. `src/vad.rs::Segmenter` — Silero VAD in 512-sample (32 ms) chunks; emits a
    complete utterance after ~384 ms of silence, with pre-roll so the first phoneme
    isn't clipped. Tunables are consts at the top of the file.
-3. `src/asr.rs::TyphoonAsr::transcribe` (default) or `src/typhoon.rs::Typhoon::transcribe`
-   (`python-asr-fallback` only) — same `transcribe(&self, samples: &[f32]) -> Result<String>`
-   seam either way; `worker.rs` doesn't need to know which one it's holding
-   (see the `Stt` type alias at the top of `worker.rs`).
+3. `src/asr.rs::TyphoonAsr::transcribe(&self, samples: &[f32]) -> Result<String>`.
 4. Translation via the `Translator` enum (see below).
 5. `src/osc.rs::Vrc` — sends the `primary\nsecondary` two-line result to VRChat's
    OSC chatbox, plus typing indicators.
@@ -125,10 +109,10 @@ They communicate through `src/state.rs::Shared` — lock-free atomics for hot va
   Falls back to DeepL per-utterance on any error so the chatbox never goes blank.
   Talks to `POST /v1/messages` over raw reqwest (no official Rust SDK).
 
-The offline `nllb` backend (NLLB-200, run inside `service/server.py`'s
-`/translate` endpoint) was retired outright rather than ported to Rust —
-`deepl`/`claude` already cover translation in pure Rust. `mt_backend = "nllb"`
-now fails with a clear error at startup instead of doing anything.
+A former offline `nllb` backend (NLLB-200) was retired outright rather than
+ported to Rust — `deepl`/`claude` already cover translation in pure Rust.
+`mt_backend = "nllb"` fails with a clear error at startup instead of doing
+anything.
 
 The worker keeps a rolling window of the last 3 Thai utterances and passes them as
 translation context to disambiguate dropped subjects/idioms. "Thai-only" mode
@@ -138,14 +122,9 @@ translation context to disambiguate dropped subjects/idioms. "Thai-only" mode
 
 `config.toml` (next to the exe, falling back to the cwd — see
 `Config::load_default`). Copy `config.example.toml` to start. Holds `deepl_key`,
-`anthropic_key`, `mt_backend`, target languages, `osc_addr`, `typhoon_url`, model
+`anthropic_key`, `mt_backend`, target languages, `osc_addr`, `mic_gain_db`, model
 ids. Note: `claude_model` defaults to `claude-haiku-4-5` (low latency); switch to
 `claude-sonnet-4-6` / `claude-opus-4-8` for quality.
-
-`typhoon_url` is **not read by the default build's ASR** (which runs
-in-process) — it's only used by the `python-asr-fallback` build (gated behind
-that Cargo feature in `src/config.rs` too, now that NLLB — its other former
-consumer — is retired).
 
 `package.ps1` ships `config.example.toml` as the bundle's `config.toml` — never
 bundle the real key-bearing `config.toml`.

@@ -1,8 +1,9 @@
 """Exports typhoon-ai/typhoon-asr-realtime to ONNX (encoder + decoder/joint
-graphs) into service/typhoon_export/. Requires the service/.venv from
-CLAUDE.md's Python ASR service setup. Not called by the app - regenerates the
-artifact the pure-Rust decode-loop prototype (wayfinder ticket #3) runs
-against; the .onnx files themselves aren't committed (see .gitignore)."""
+graphs) into service/typhoon_export/ - the model files src/asr.rs loads at
+runtime. Requires the service/.venv set up per CLAUDE.md's "Generating the
+ASR model files" section. Not called by the app itself, and the .onnx files
+themselves aren't committed (see .gitignore) - regenerate them here whenever
+the upstream Typhoon checkpoint updates."""
 import sys
 import time
 import traceback

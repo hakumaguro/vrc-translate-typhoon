@@ -3,16 +3,8 @@
 //! eframe owns the main thread; the audio pipeline runs on the worker thread and
 //! publishes into `Shared`, which we read once per frame here. Closing the window
 //! hides it to the tray; "Quit" (button or tray menu) actually exits.
-//!
-//! Under `--features python-asr-fallback` only: quitting also drops the
-//! `Service` guard back in `main`, stopping the Python service. The default
-//! build never launches one, so this doesn't apply there.
 
-#[cfg(feature = "python-asr-fallback")]
-use crate::service::ServiceCtl;
-#[cfg(feature = "python-asr-fallback")]
-use crate::state::ServerState;
-use crate::state::{Health, Shared};
+use crate::state::{Health, Shared, MIC_GAIN_DB_MAX, MIC_GAIN_DB_MIN};
 use anyhow::Result;
 use eframe::egui::{self, Color32, RichText};
 use std::sync::Arc;
@@ -41,17 +33,6 @@ fn native_options() -> eframe::NativeOptions {
     }
 }
 
-#[cfg(feature = "python-asr-fallback")]
-pub fn run(shared: Arc<Shared>, ctl: Arc<ServiceCtl>) -> Result<()> {
-    eframe::run_native(
-        "vrc-translate",
-        native_options(),
-        Box::new(|cc| Ok(Box::new(App::new(cc, shared, ctl)))),
-    )
-    .map_err(|e| anyhow::anyhow!("eframe failed: {e}"))
-}
-
-#[cfg(not(feature = "python-asr-fallback"))]
 pub fn run(shared: Arc<Shared>) -> Result<()> {
     eframe::run_native(
         "vrc-translate",
@@ -63,8 +44,6 @@ pub fn run(shared: Arc<Shared>) -> Result<()> {
 
 struct App {
     shared: Arc<Shared>,
-    #[cfg(feature = "python-asr-fallback")]
-    ctl: Arc<ServiceCtl>,
     _tray: Option<TrayIcon>,
     show_id: Option<MenuId>,
     mute_id: Option<MenuId>,
@@ -74,60 +53,30 @@ struct App {
     meter: f32, // smoothed mic level
 }
 
-/// Setup shared by both build configurations: fonts, visuals, tray icon.
-struct CommonParts {
-    tray: Option<TrayIcon>,
-    show_id: Option<MenuId>,
-    mute_id: Option<MenuId>,
-    quit_id: Option<MenuId>,
-}
-
-fn setup_common(cc: &eframe::CreationContext<'_>) -> CommonParts {
-    install_fonts(&cc.egui_ctx);
-
-    let mut v = egui::Visuals::light();
-    v.panel_fill = IVORY;
-    v.window_fill = IVORY;
-    v.override_text_color = Some(CHAR);
-    cc.egui_ctx.set_visuals(v);
-
-    let (tray, show_id, mute_id, quit_id) = match build_tray() {
-        Ok((t, a, b, c)) => (Some(t), Some(a), Some(b), Some(c)),
-        Err(e) => {
-            eprintln!("[tray] disabled: {e}");
-            (None, None, None, None)
-        }
-    };
-
-    CommonParts { tray, show_id, mute_id, quit_id }
-}
-
 impl App {
-    #[cfg(feature = "python-asr-fallback")]
-    fn new(cc: &eframe::CreationContext<'_>, shared: Arc<Shared>, ctl: Arc<ServiceCtl>) -> App {
-        let c = setup_common(cc);
-        App {
-            shared,
-            ctl,
-            _tray: c.tray,
-            show_id: c.show_id,
-            mute_id: c.mute_id,
-            quit_id: c.quit_id,
-            visible: true,
-            quitting: false,
-            meter: 0.0,
-        }
-    }
-
-    #[cfg(not(feature = "python-asr-fallback"))]
     fn new(cc: &eframe::CreationContext<'_>, shared: Arc<Shared>) -> App {
-        let c = setup_common(cc);
+        install_fonts(&cc.egui_ctx);
+
+        let mut v = egui::Visuals::light();
+        v.panel_fill = IVORY;
+        v.window_fill = IVORY;
+        v.override_text_color = Some(CHAR);
+        cc.egui_ctx.set_visuals(v);
+
+        let (tray, show_id, mute_id, quit_id) = match build_tray() {
+            Ok((t, a, b, c)) => (Some(t), Some(a), Some(b), Some(c)),
+            Err(e) => {
+                eprintln!("[tray] disabled: {e}");
+                (None, None, None, None)
+            }
+        };
+
         App {
             shared,
-            _tray: c.tray,
-            show_id: c.show_id,
-            mute_id: c.mute_id,
-            quit_id: c.quit_id,
+            _tray: tray,
+            show_id,
+            mute_id,
+            quit_id,
             visible: true,
             quitting: false,
             meter: 0.0,
@@ -182,22 +131,20 @@ impl eframe::App for App {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("vrc-translate").size(22.0).color(CHAR).strong());
                 ui.add_space(6.0);
-                ui.label(RichText::new("Typhoon ASR").size(12.0).color(CLAY));
+                pill(ui, "TYPHOON ASR");
             });
             ui.label(RichText::new(&snap.status).size(12.0).color(GREY));
             hairline(ui);
             ui.add_space(6.0);
 
             // Health dots — the translate dot is labeled with the active backend.
+            // Spread evenly across the row rather than clustered to the left.
             let mt_label = if snap.engine.is_empty() { "Translate" } else { snap.engine.as_str() };
-            ui.horizontal_wrapped(|ui| {
-                dot(ui, "Mic", snap.mic);
-                ui.add_space(12.0);
-                dot(ui, "STT", snap.stt);
-                ui.add_space(12.0);
-                dot(ui, mt_label, snap.tr);
-                ui.add_space(12.0);
-                dot(ui, "VRChat", snap.osc);
+            ui.columns(4, |cols| {
+                dot(&mut cols[0], "Mic", snap.mic);
+                dot(&mut cols[1], "STT", snap.stt);
+                dot(&mut cols[2], mt_label, snap.tr);
+                dot(&mut cols[3], "VRChat", snap.osc);
             });
             ui.add_space(4.0);
 
@@ -218,52 +165,77 @@ impl eframe::App for App {
             );
             ui.add_space(8.0);
 
-            // Server status + manual Start/Kill. Only in the python-asr-fallback
-            // build - the default build runs ASR in-process, with no separate
-            // service to show a status for or manage.
-            #[cfg(feature = "python-asr-fallback")]
-            {
-                // The status comes from the background monitor; the buttons
-                // run off-thread so the UI never blocks on the (slow)
-                // spawn/kill calls.
-                let (stext, scolor) = match snap.server {
-                    ServerState::Running => ("Server running", OKG),
-                    ServerState::Loading => ("Server loading…", TAN),
-                    ServerState::Stopped => ("Server stopped", RED),
-                    ServerState::Foreign => ("Other service on port", RED),
-                    ServerState::Unknown => ("Server …", GREY),
-                };
+            // Microphone panel: level meter + gain slider grouped together, so
+            // the meter gives immediate feedback on where the slider is set.
+            card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("●").color(scolor));
-                    ui.label(RichText::new(stext).size(12.0).color(GREY));
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    mic_icon(ui, GREY);
+                    ui.label(RichText::new("MICROPHONE").size(10.0).color(GREY).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("{:.0}%", self.meter * 100.0))
+                                .size(10.5)
+                                .color(GREY),
+                        );
+                    });
                 });
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    let up = matches!(snap.server, ServerState::Running | ServerState::Loading);
-                    if ui
-                        .add_enabled(!up, egui::Button::new("Start server").rounding(6.0))
-                        .clicked()
-                    {
-                        let ctl = self.ctl.clone();
-                        std::thread::spawn(move || ctl.start());
-                    }
-                    if ui
-                        .add_enabled(up, egui::Button::new("Kill server").rounding(6.0))
-                        .clicked()
-                    {
-                        let ctl = self.ctl.clone();
-                        std::thread::spawn(move || ctl.kill());
-                    }
-                });
+                ui.add_space(6.0);
+                // Bordered track (matches the transcript/mic card's hairline
+                // treatment) so the meter reads as an inset control, not a
+                // bare fill.
+                egui::Frame::none()
+                    .stroke(egui::Stroke::new(1.0, HAIR))
+                    .rounding(4.0)
+                    .show(ui, |ui| {
+                        let bar = egui::ProgressBar::new(self.meter)
+                            .desired_height(7.0)
+                            .fill(if muted { GREY } else { CLAY });
+                        ui.add(bar);
+                    });
                 ui.add_space(10.0);
-            }
 
-            // Mic level meter.
-            ui.label(RichText::new("INPUT LEVEL").size(10.0).color(GREY));
-            let bar = egui::ProgressBar::new(self.meter)
-                .desired_height(8.0)
-                .fill(if muted { GREY } else { CLAY });
-            ui.add(bar);
+                let mut gain = self.shared.mic_gain_db();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("GAIN").size(10.0).color(GREY).strong());
+                    let resp = ui.add(
+                        egui::Slider::new(&mut gain, MIC_GAIN_DB_MIN..=MIC_GAIN_DB_MAX)
+                            .show_value(false)
+                            .step_by(1.0),
+                    );
+                    // Center tick marking 0 dB (the range is symmetric, so the
+                    // track's midpoint is the unity-gain point).
+                    let x = resp.rect.center().x;
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(x, resp.rect.top() + 1.0),
+                            egui::pos2(x, resp.rect.bottom() - 1.0),
+                        ],
+                        egui::Stroke::new(1.2, GREY),
+                    );
+                    let gain_label = if gain == 0.0 {
+                        "0 dB".to_string()
+                    } else {
+                        format!("{gain:+.0} dB")
+                    };
+                    ui.label(RichText::new(gain_label).size(12.0).color(CHAR).strong());
+                    if resp.changed() {
+                        self.shared.set_mic_gain_db(gain);
+                    }
+                });
+                if gain != 0.0 {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                        let reset = egui::Button::new(
+                            RichText::new("reset to 0 dB").size(10.5).color(GREY),
+                        )
+                        .small()
+                        .frame(false);
+                        if ui.add(reset).clicked() {
+                            self.shared.set_mic_gain_db(0.0);
+                        }
+                    });
+                }
+            });
             ui.add_space(10.0);
 
             // Mute toggle.
@@ -338,12 +310,20 @@ impl eframe::App for App {
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Quit").clicked() {
+                    let quit = egui::Button::new(RichText::new("Quit").size(12.0).color(GREY))
+                        .small()
+                        .frame(false);
+                    if ui.add(quit).clicked() {
                         self.quit(ctx);
                     }
-                    ui.label(
-                        RichText::new("✕ closes to tray").size(10.0).color(GREY),
-                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new("✕ closes to tray")
+                                .size(10.0)
+                                .italics()
+                                .color(GREY),
+                        );
+                    });
                 });
                 hairline(ui);
             });
@@ -361,8 +341,48 @@ fn dot(ui: &mut egui::Ui, label: &str, h: Health) {
         Health::Warn => CLAY,
         Health::Down => RED,
     };
-    ui.label(RichText::new("●").color(color));
-    ui.label(RichText::new(label).size(12.0).color(GREY));
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        ui.label(RichText::new("●").color(color));
+        ui.label(RichText::new(label).size(12.0).color(GREY));
+    });
+}
+
+/// Small rounded badge, e.g. the "TYPHOON ASR" tag next to the app title.
+fn pill(ui: &mut egui::Ui, text: &str) {
+    egui::Frame::none()
+        .fill(IVORY2)
+        .stroke(egui::Stroke::new(1.0, HAIR))
+        .rounding(10.0)
+        .inner_margin(egui::Margin::symmetric(9.0, 3.0))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(text)
+                    .size(10.0)
+                    .color(TAN)
+                    .strong(),
+            );
+        });
+}
+
+/// Small hand-painted mic glyph (head + stand), used next to the microphone
+/// panel's label. No icon font is bundled, so this is drawn directly.
+fn mic_icon(ui: &mut egui::Ui, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 12.0), egui::Sense::hover());
+    let cx = rect.center().x;
+    let top = rect.top();
+    let painter = ui.painter();
+    let head = egui::Rect::from_center_size(egui::pos2(cx, top + 3.5), egui::vec2(5.0, 7.0));
+    painter.rect_filled(head, egui::Rounding::same(2.5), color);
+    let stroke = egui::Stroke::new(1.1, color);
+    painter.line_segment([egui::pos2(cx - 3.0, top + 6.0), egui::pos2(cx - 3.0, top + 8.0)], stroke);
+    painter.line_segment([egui::pos2(cx + 3.0, top + 6.0), egui::pos2(cx + 3.0, top + 8.0)], stroke);
+    painter.line_segment([egui::pos2(cx - 3.0, top + 8.0), egui::pos2(cx + 3.0, top + 8.0)], stroke);
+    painter.line_segment([egui::pos2(cx, top + 8.0), egui::pos2(cx, rect.bottom())], stroke);
+    painter.line_segment(
+        [egui::pos2(cx - 2.5, rect.bottom()), egui::pos2(cx + 2.5, rect.bottom())],
+        stroke,
+    );
 }
 
 fn hairline(ui: &mut egui::Ui) {
@@ -375,8 +395,8 @@ fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::none()
         .fill(IVORY2)
         .stroke(egui::Stroke::new(1.0, HAIR))
-        .rounding(6.0)
-        .inner_margin(egui::Margin::same(12.0))
+        .rounding(9.0)
+        .inner_margin(egui::Margin::same(13.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui);

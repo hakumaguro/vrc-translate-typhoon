@@ -2,6 +2,7 @@
 //! and publishing results into `Shared` for the UI. This is the same flow that
 //! used to live in `main`, plus health reporting and a mic-level meter feed.
 
+use crate::asr::TyphoonAsr;
 use crate::audio;
 use crate::config::Config;
 use crate::mt::Translator;
@@ -13,17 +14,6 @@ use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
-
-// The STT backend is a compile-time either/or (ticket #7): the default build
-// runs ASR in-process; `--features python-asr-fallback` swaps in the legacy
-// HTTP client instead. Both share the same `new()`/`transcribe(&self, ...)`
-// seam, so nothing else in this file needs to know which one it's holding.
-#[cfg(not(feature = "python-asr-fallback"))]
-use crate::asr::TyphoonAsr as Stt;
-#[cfg(feature = "python-asr-fallback")]
-use crate::typhoon::Typhoon as Stt;
-#[cfg(feature = "python-asr-fallback")]
-use std::time::Duration;
 
 /// How many recent Thai utterances to feed DeepL as `context`.
 const CONTEXT_UTTERANCES: usize = 3;
@@ -37,7 +27,7 @@ pub fn run(cfg: Config, shared: Arc<Shared>) {
         s.stt = Health::Connecting;
     });
 
-    let stt = match load_stt(&cfg, &shared) {
+    let stt = match load_stt(&shared) {
         Some(t) => {
             shared.update(|s| s.stt = Health::Ok);
             t
@@ -127,7 +117,16 @@ pub fn run(cfg: Config, shared: Arc<Shared>) {
     // Rolling window of recent Thai utterances, passed to DeepL as context.
     let mut history: VecDeque<String> = VecDeque::new();
 
-    for batch in rx {
+    for mut batch in rx {
+        // Apply user-adjustable input gain before anything downstream sees the
+        // audio, so the level meter, VAD, and ASR all react to the same signal.
+        let gain = shared.mic_gain_linear();
+        if !batch.is_empty() && gain != 1.0 {
+            for s in batch.iter_mut() {
+                *s = (*s * gain).clamp(-1.0, 1.0);
+            }
+        }
+
         // Feed the level meter even while muted, so the UI still reacts to voice.
         if !batch.is_empty() {
             let sum: f32 = batch.iter().map(|x| x * x).sum();
@@ -149,12 +148,10 @@ pub fn run(cfg: Config, shared: Arc<Shared>) {
     drop(stream);
 }
 
-/// Load the in-process ASR model. Unlike the old HTTP client, there's no
-/// separate process to race — this either loads (typically ~1s, per the
-/// validated prototype) or fails outright, so no retry loop is needed.
-#[cfg(not(feature = "python-asr-fallback"))]
-fn load_stt(_cfg: &Config, shared: &Arc<Shared>) -> Option<Stt> {
-    match Stt::new() {
+/// Load the in-process ASR model. There's no separate process to race — this
+/// either loads (typically ~1s) or fails outright, so no retry loop is needed.
+fn load_stt(shared: &Arc<Shared>) -> Option<TyphoonAsr> {
+    match TyphoonAsr::new() {
         Ok(t) => Some(t),
         Err(e) => {
             shared.log(format!("STT: {e}"));
@@ -164,45 +161,17 @@ fn load_stt(_cfg: &Config, shared: &Arc<Shared>) -> Option<Stt> {
     }
 }
 
-/// Wait for the Typhoon Python service to come up and finish loading its
-/// model. On a cold start we auto-launch the service, so this races the
-/// ~10-20s model load. `/health` returns 503 (or the connection is refused)
-/// until the model is ready, both of which fail `Typhoon::new`; retry on a
-/// ~90s budget rather than giving up on the first probe.
-#[cfg(feature = "python-asr-fallback")]
-fn load_stt(cfg: &Config, shared: &Arc<Shared>) -> Option<Stt> {
-    let deadline = Instant::now() + Duration::from_secs(90);
-    let mut announced = false;
-    loop {
-        match Stt::new(&cfg.typhoon_url) {
-            Ok(t) => return Some(t),
-            Err(e) if Instant::now() < deadline => {
-                if !announced {
-                    shared.update(|s| s.status = "loading Typhoon model…".into());
-                    announced = true;
-                }
-                std::thread::sleep(Duration::from_secs(1));
-                let _ = &e; // retrying; detail only matters if we run out of time
-            }
-            Err(e) => {
-                shared.log(format!("STT: {e}"));
-                eprintln!("STT init error: {e}");
-                return None;
-            }
-        }
-    }
-}
-
 /// Headless entry point: run the pipeline with throwaway shared state, keeping
 /// the original console-only behavior (`--headless`).
 pub fn run_headless(cfg: Config) -> Result<()> {
-    run(cfg, Arc::new(Shared::new()));
+    let shared = Arc::new(Shared::with_gain(cfg.mic_gain_db));
+    run(cfg, shared);
     Ok(())
 }
 
 fn handle(
     samples: &[f32],
-    stt: &Stt,
+    stt: &TyphoonAsr,
     mt: &Translator,
     vrc: &Vrc,
     cfg: &Config,

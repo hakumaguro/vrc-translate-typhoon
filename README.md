@@ -44,9 +44,7 @@ DeepL TH→JA/EN  ←───────────────────�
 ```
 
 STT runs in-process via the `ort` crate (ONNX Runtime) — no Python, no second
-process, no HTTP hop. (A legacy Python-service build still exists behind the
-`python-asr-fallback` Cargo feature during the migration window; see "Setup
-notes".)
+process, no HTTP hop.
 
 ## Requirements
 
@@ -112,11 +110,4 @@ claude_model  = "claude-haiku-4-5"
   (NeMo pins numpy 1.26, which has no 3.14 wheel) in a venv at `service/.venv`:
   `py -3.12 -m venv .venv; .venv\Scripts\pip install --index-url https://download.pytorch.org/whl/cpu torch; .venv\Scripts\pip install -r requirements.txt; .venv\Scripts\python.exe export_onnx.py`
   (run from `service/`). Regenerate any time the upstream Typhoon checkpoint updates.
-- **`python-asr-fallback` build**: during the migration to in-process ASR, a
-  legacy build still exists that talks to the old Python HTTP service instead —
-  `cargo run --features python-asr-fallback`. This needs `service/.venv` set up
-  as above (the full NeMo/torch runtime, not just the export script) and
-  `server.py` running (auto-launched by that build). This path is temporary and
-  will be removed once the in-process ASR is validated on real usage.
-- GPU: not used by the default in-process ASR (CPU is already fast enough).
-  The `python-asr-fallback` build still supports `--device cuda` if needed.
+- GPU: not used — the in-process ASR runs on CPU only, already fast enough.
