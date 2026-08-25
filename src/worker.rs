@@ -2,18 +2,18 @@
 //! and publishing results into `Shared` for the UI. This is the same flow that
 //! used to live in `main`, plus health reporting and a mic-level meter feed.
 
+use crate::asr::TyphoonAsr;
 use crate::audio;
 use crate::config::Config;
 use crate::mt::Translator;
 use crate::osc::Vrc;
 use crate::state::{Health, Shared};
-use crate::typhoon::Typhoon;
 use crate::vad::Segmenter;
 use anyhow::Result;
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// How many recent Thai utterances to feed DeepL as `context`.
 const CONTEXT_UTTERANCES: usize = 3;
@@ -23,11 +23,11 @@ const CONTEXT_UTTERANCES: usize = 3;
 /// status line rather than panicking.
 pub fn run(cfg: Config, shared: Arc<Shared>) {
     shared.update(|s| {
-        s.status = "connecting to Typhoon service…".into();
+        s.status = "loading Typhoon model…".into();
         s.stt = Health::Connecting;
     });
 
-    let stt = match connect_stt(&cfg.typhoon_url, &shared) {
+    let stt = match load_stt(&shared) {
         Some(t) => {
             shared.update(|s| s.stt = Health::Ok);
             t
@@ -35,7 +35,7 @@ pub fn run(cfg: Config, shared: Arc<Shared>) {
         None => {
             shared.update(|s| {
                 s.stt = Health::Down;
-                s.status = "Typhoon service unreachable".into();
+                s.status = "Typhoon model failed to load".into();
             });
             return;
         }
@@ -139,31 +139,16 @@ pub fn run(cfg: Config, shared: Arc<Shared>) {
     drop(stream);
 }
 
-/// Wait for the Typhoon service to come up and finish loading its model.
-///
-/// On a cold start we auto-launch the service, so the worker races the ~10-20s
-/// model load. `/health` returns 503 (or the connection is refused) until the
-/// model is ready, both of which fail `Typhoon::new`; we retry on a ~90s budget
-/// rather than giving up on the first probe.
-fn connect_stt(url: &str, shared: &Arc<Shared>) -> Option<Typhoon> {
-    let deadline = Instant::now() + Duration::from_secs(90);
-    let mut announced = false;
-    loop {
-        match Typhoon::new(url) {
-            Ok(t) => return Some(t),
-            Err(e) if Instant::now() < deadline => {
-                if !announced {
-                    shared.update(|s| s.status = "loading Typhoon model…".into());
-                    announced = true;
-                }
-                std::thread::sleep(Duration::from_secs(1));
-                let _ = &e; // retrying; detail only matters if we run out of time
-            }
-            Err(e) => {
-                shared.log(format!("STT: {e}"));
-                eprintln!("STT init error: {e}");
-                return None;
-            }
+/// Load the in-process ASR model. Unlike the old HTTP client, there's no
+/// separate process to race — this either loads (typically ~1s, per the
+/// validated prototype) or fails outright, so no retry loop is needed.
+fn load_stt(shared: &Arc<Shared>) -> Option<TyphoonAsr> {
+    match TyphoonAsr::new() {
+        Ok(t) => Some(t),
+        Err(e) => {
+            shared.log(format!("STT: {e}"));
+            eprintln!("STT init error: {e}");
+            None
         }
     }
 }
@@ -177,7 +162,7 @@ pub fn run_headless(cfg: Config) -> Result<()> {
 
 fn handle(
     samples: &[f32],
-    stt: &Typhoon,
+    stt: &TyphoonAsr,
     mt: &Translator,
     vrc: &Vrc,
     cfg: &Config,

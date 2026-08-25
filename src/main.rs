@@ -1,6 +1,7 @@
 // Hide the console window in release builds (GUI app); keep it in debug for logs.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod asr;
 mod audio;
 mod claude;
 mod config;
@@ -31,10 +32,11 @@ fn main() -> Result<()> {
 
     let shared = Arc::new(Shared::new());
 
-    // Auto-launch the Python Typhoon service. The controller owns the process and
-    // lets the UI Start/Kill it; dropping it (on exit) stops Python.
+    // ASR now runs in-process (src/asr.rs) — no Python service to launch by
+    // default. `inert` keeps the controller (and the UI's manual Start/Kill
+    // controls) available without auto-spawning Python on every run.
     let port = parse_port(&cfg.typhoon_url);
-    let ctl = service::ServiceCtl::new("cpu", port);
+    let ctl = service::ServiceCtl::inert("cpu", port);
 
     // Background poller that publishes live server status into `shared` for the UI.
     {

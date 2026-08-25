@@ -31,9 +31,13 @@ cargo run --release --example deepl_bench
 powershell -ExecutionPolicy Bypass -File package.ps1
 ```
 
-There are no Rust unit tests in this repo; verification is done by running the app
-and reviewing `translation_log.txt` (per-utterance TH / primary / secondary blocks
-written to the working dir).
+Most verification is done by running the app and reviewing `translation_log.txt`
+(per-utterance TH / primary / secondary blocks written to the working dir) rather
+than automated tests. The one exception is `src/asr/` (the in-process ASR module),
+which has real `cargo test` unit tests for its pure logic (mel-spectrogram
+extraction, the greedy decode loop, vocab detokenization) — run with `cargo test`.
+These don't need the ONNX model files or any audio; end-to-end ASR correctness is
+still verified manually, the same as the rest of the app.
 
 ### Python ASR service
 

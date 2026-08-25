@@ -1,3 +1,8 @@
+// Unused by the default build now that ASR runs in-process (src/asr.rs).
+// Ticket #7 gates this whole module behind a `python-asr-fallback` Cargo
+// feature; until then it's kept as dead code rather than deleted.
+#![allow(dead_code)]
+
 use anyhow::{Context, Result};
 use std::time::Duration;
 
