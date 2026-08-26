@@ -12,6 +12,10 @@ __pycache__/
 # Generated ONNX export artifacts (regenerate via service/export_onnx.py)
 service/typhoon_export/
 
+# Benchmark-only ONNX exports for streaming-ASR candidates (issues #16, #18, #22)
+service/typhoon_export_115m/
+service/typhoon_export_nemotron/
+
 # Logs
 *.log
 
