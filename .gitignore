@@ -12,6 +12,18 @@ __pycache__/
 # Generated ONNX export artifacts (regenerate via service/export_onnx.py)
 service/typhoon_export/
 
+# Generated ONNX export artifacts for benchmark candidates (issue #16, #18) -
+# regenerate via service/export_onnx_115m.py / service/export_onnx_nemotron.py
+service/typhoon_export_115m/
+service/typhoon_export_nemotron/
+
+# Nemotron checkpoint-conversion scratch (issue #18/#21) - the downloaded
+# .nemo file and the intermediate HF-Transformers checkpoint it converts to,
+# both multi-GB and reproducible from service/export_onnx_nemotron.py's
+# docstring instructions.
+service/nemotron_checkpoint/
+*.nemo
+
 # Logs
 *.log
 
