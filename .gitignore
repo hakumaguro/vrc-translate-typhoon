@@ -12,6 +12,10 @@ __pycache__/
 # Generated ONNX export artifacts (regenerate via service/export_onnx.py)
 service/typhoon_export/
 
+# Candidate ONNX export for the #16 benchmark (regenerate via
+# service/export_onnx_115m.py) - large binary, not committed, same as above.
+service/typhoon_export_115m/
+
 # Logs
 *.log
 

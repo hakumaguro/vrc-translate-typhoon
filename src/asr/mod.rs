@@ -72,10 +72,20 @@ impl TyphoonAsr {
              Regenerate them with `service/export_onnx.py` (see CLAUDE.md).",
         )?;
 
-        let vocab = Vocab::load(&dir.join(VOCAB_FILE))?;
+        Self::new_from_files(&dir.join(ENCODER_FILE), &dir.join(DECODER_JOINT_FILE), &dir.join(VOCAB_FILE))
+    }
 
-        let encoder = load_session(&dir.join(ENCODER_FILE))?;
-        let decoder_joint = load_session(&dir.join(DECODER_JOINT_FILE))?;
+    /// Same pipeline as `new()`, but loading the encoder/decoder-joint/vocab
+    /// from explicit paths instead of the production `service/typhoon_export/`
+    /// lookup. Used by `examples/asr_bench_115m.rs` (issue #16) to benchmark a
+    /// candidate export (e.g. `service/typhoon_export_115m/`) that shares the
+    /// same input/output tensor names and shapes as the shipped model, without
+    /// touching `locate_model_dir`'s production search path.
+    pub fn new_from_files(encoder_path: &Path, decoder_joint_path: &Path, vocab_path: &Path) -> Result<TyphoonAsr> {
+        let vocab = Vocab::load(vocab_path)?;
+
+        let encoder = load_session(encoder_path)?;
+        let decoder_joint = load_session(decoder_joint_path)?;
 
         Ok(TyphoonAsr {
             encoder: Mutex::new(encoder),
