@@ -12,6 +12,13 @@ __pycache__/
 # Generated ONNX export artifacts (regenerate via service/export_onnx.py)
 service/typhoon_export/
 
+# Benchmark-only ONNX export for the 115M candidate (regenerate via
+# service/export_onnx_115m.py) and its paired KenLM ARPA n-gram model
+# (huggingface.co/typhoon-ai/typhoon-asr-streaming-115m-ngram, ~2.7GB) -
+# never committed, same rationale as service/typhoon_export/ above.
+service/typhoon_export_115m/
+service/ngram_115m/
+
 # Logs
 *.log
 
