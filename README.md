@@ -46,6 +46,32 @@ DeepL TH→JA/EN  ←───────────────────�
 STT runs in-process via the `ort` crate (ONNX Runtime) — no Python, no second
 process, no HTTP hop.
 
+## Benchmarks
+
+Measured on a 67-clip real Thai corpus (fast/casual speech, slang, English
+code-switching, numbers) against ground-truth transcripts.
+
+| Model | Exact match | CER (micro / macro) | Latency (mean) |
+|---|---|---|---|
+| **Typhoon ASR (shipped)** | **58.2%** | **11.63% / 20.51%** | **123 ms** |
+| Typhoon ASR Streaming 115M | 44.8% | 14.08% / 22.90% | 468 ms (~3.8x) |
+| Typhoon ASR Streaming 115M + KenLM n-gram | 32.8–43.3% | 14.96–19.65% / 25.43–34.16% | 452–508 ms |
+| Typhoon ASR Streaming Nemotron 0.6B | 43.3% | 17.79% / 26.49% | 1206 ms (~9.8x) |
+| Typhoon ASR Streaming Nemotron 0.6B + n-gram | not viable — n-gram artifact is a GPU-only NeMo binary, unusable outside NeMo | | |
+
+The shipped model was evaluated in 2026-08 against newer "streaming" Typhoon
+releases to see whether they'd improve accuracy. They didn't: every
+configuration tested scored below the currently-shipped model on both
+accuracy and latency, including when re-tested in chunked/causal decode mode
+(each streaming model's own intended inference mode) rather than this app's
+whole-utterance decode — ruling out "wrong test mode" as the explanation
+(the regressed clips were all shorter than either streaming model's own
+attention window, so there was never too much context for them to handle).
+**Decision: keep the shipped model, no migration.** Full methodology,
+per-clip breakdowns, and root-cause analysis for each result: see the
+resolved tickets on [issue #12](https://github.com/hakumaguro/vrc-translate-typhoon/issues/12)
+and its children.
+
 ## Requirements
 
 | | |
